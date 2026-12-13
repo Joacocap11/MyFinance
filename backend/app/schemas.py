@@ -325,6 +325,7 @@ class IncomeSource(BaseModel):
 class MonthlyReport(BaseModel):
     month: str
     currency: Currency
+    account_id: int | None = None
     income: Decimal
     expenses: Decimal
     net: Decimal
@@ -348,6 +349,7 @@ class HistoryMonth(BaseModel):
 
 class HistoryReport(BaseModel):
     currency: Currency
+    account_id: int | None = None
     months: list[HistoryMonth]
 
 

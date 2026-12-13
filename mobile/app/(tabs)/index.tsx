@@ -1,13 +1,30 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, router } from "expo-router";
-import { Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, StyleSheet, Switch, Text, View } from "react-native";
 import { api } from "../../src/api/client";
 import { currentMonth, formatDate, formatMoney, formatMonth, shiftMonth } from "../../src/lib/format";
-import type { MonthlyReport } from "../../src/api/types";
+import type { Account, Currency, MonthlyReport } from "../../src/api/types";
+import { initialScope, reportScopeQuery, selectAccountScope, selectCurrencyScope, toggleGrouped } from "../../src/lib/scope";
+import type { ScopeState } from "../../src/lib/scope";
 import { Icon, ScreenMessage, SectionHeader } from "../../src/ui/components";
 import { ScrollableScreen } from "../../src/ui/Screen";
 import { colors, commonStyles, radii, spacing, typography } from "../../src/ui/theme";
+
+const CURRENCIES: Currency[] = ["UYU", "USD", "UI"];
+
+function ScopeSelector({ accounts, scope, onChange }: { accounts: Account[]; scope: ScopeState; onChange: (scope: ScopeState) => void }) {
+  const active = accounts.filter(account => account.is_active);
+  return <View style={styles.scopePanel}>
+    {scope.grouped
+      ? <View style={styles.choices}>{CURRENCIES.map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: scope.currency === value }} onPress={() => onChange(selectCurrencyScope(scope, value))} style={[styles.scopeChip, scope.currency === value && styles.scopeChipSelected]}><Text style={[styles.scopeChipText, scope.currency === value && styles.scopeChipTextSelected]}>{value}</Text></Pressable>)}</View>
+      : <View style={styles.choices}>{active.map(account => <Pressable key={account.id} accessibilityRole="button" accessibilityState={{ selected: scope.accountId === account.id }} onPress={() => onChange(selectAccountScope(account))} style={[styles.scopeChip, scope.accountId === account.id && styles.scopeChipSelected]}><Text style={[styles.scopeChipText, scope.accountId === account.id && styles.scopeChipTextSelected]}>{account.name} · {account.currency}</Text></Pressable>)}</View>}
+    <View style={styles.scopeToggleRow}>
+      <Text accessibilityRole="text" style={styles.scopeToggleLabel}>Agrupar cuentas por moneda</Text>
+      <Switch accessibilityLabel="Agrupar cuentas por moneda" value={scope.grouped} onValueChange={value => onChange(toggleGrouped(scope, value))} />
+    </View>
+  </View>;
+}
 
 function transactionIcon(kind: "income" | "expense" | "transfer") {
   if (kind === "income") return "arrow-down-circle-outline" as const;
@@ -22,15 +39,28 @@ function CategoryBars({ report }: { report: MonthlyReport }) {
 
 export default function Dashboard() {
   const [month, setMonth] = useState(currentMonth());
-  const report = useQuery({ queryKey: ["dashboard", month, "UYU"], queryFn: () => api.dashboard(month, "UYU") });
+  const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
+  const [scope, setScope] = useState<ScopeState | null>(null);
+  useEffect(() => {
+    if (!scope && accounts.data) setScope(initialScope(accounts.data));
+  }, [accounts.data, scope]);
+  const report = useQuery({
+    queryKey: ["dashboard", month, scope?.grouped, scope?.accountId, scope?.currency],
+    queryFn: () => api.dashboard(month, reportScopeQuery(scope!)),
+    enabled: Boolean(scope && (scope.grouped || scope.accountId)),
+  });
   const goMonth = (offset: number) => setMonth(value => shiftMonth(value, offset));
   const refresh = () => { void report.refetch(); };
+  if (accounts.isPending || !scope) return <ScreenMessage title="Cargando tu resumen" detail="Estamos trayendo tus últimos datos…" icon="hourglass-outline" />;
+  if (accounts.isError) return <ScreenMessage title="No se pudo cargar el resumen" detail="Deslizá hacia abajo para reintentar." />;
+  if (!accounts.data?.length) return <ScreenMessage title="Todavía no tenés cuentas" detail="Creá una cuenta para empezar a ver tu Resumen." icon="wallet-outline" />;
   if (report.isPending) return <ScreenMessage title="Cargando tu resumen" detail="Estamos trayendo tus últimos datos…" icon="hourglass-outline" />;
-  if (report.isError) return <ScreenMessage title="No se pudo cargar el resumen" detail="Deslizá hacia abajo para reintentar." />;
+  if (report.isError || !report.data) return <ScreenMessage title="No se pudo cargar el resumen" detail="Deslizá hacia abajo para reintentar." />;
   const data = report.data;
   return <ScrollableScreen style={commonStyles.page} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={report.isRefetching} onRefresh={refresh} tintColor={colors.primary} />}>
     <View style={styles.monthHeader}><Pressable accessibilityLabel="Mes anterior" onPress={() => goMonth(-1)} style={styles.monthButton}><Icon name="chevron-back" size={24} color={colors.primary} /></Pressable><View style={styles.monthTitle}><Text style={styles.eyebrow}>MES SELECCIONADO</Text><Text style={typography.title}>{formatMonth(month)}</Text></View><Pressable accessibilityLabel="Mes siguiente" onPress={() => goMonth(1)} disabled={month >= currentMonth()} style={[styles.monthButton, month >= currentMonth() && styles.disabled]}><Icon name="chevron-forward" size={24} color={colors.primary} /></Pressable></View>
     {month !== currentMonth() ? <Pressable accessibilityRole="button" onPress={() => setMonth(currentMonth())}><Text style={styles.currentMonth}>Mes actual</Text></Pressable> : null}
+    <ScopeSelector accounts={accounts.data} scope={scope} onChange={setScope} />
     <View style={styles.heroCard}><Text style={styles.cardLabel}>Resultado del mes</Text><Text style={[styles.heroAmount, { color: Number(data.net) >= 0 ? colors.success : colors.danger }]}>{formatMoney(data.net, data.currency)}</Text><View style={styles.metrics}><View><Text style={styles.cardLabel}>Ingresos</Text><Text style={styles.metricValue}>{formatMoney(data.income, data.currency)}</Text></View><View><Text style={styles.cardLabel}>Gastos</Text><Text style={styles.metricValue}>{formatMoney(data.expenses, data.currency)}</Text></View></View></View>
     <Pressable accessibilityRole="button" accessibilityLabel="Nuevo movimiento" onPress={() => router.push("/movement/new")} style={({ pressed }) => [styles.fab, pressed && styles.pressed]}><Icon name="add" size={24} color={colors.surface} /><Text style={styles.fabText}>Nuevo movimiento</Text></Pressable>
     <View style={styles.panel}><SectionHeader title="Gastos por categoría" /><CategoryBars report={data} /></View>
@@ -40,6 +70,14 @@ export default function Dashboard() {
 }
 
 const styles = StyleSheet.create({
+  scopePanel: { ...commonStyles.card, gap: spacing.sm },
+  choices: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  scopeToggleRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  scopeToggleLabel: { ...typography.body, fontWeight: "700" },
+  scopeChip: { backgroundColor: colors.surfaceMuted, borderRadius: radii.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  scopeChipSelected: { backgroundColor: colors.primarySoft, borderColor: colors.primary, borderWidth: 1 },
+  scopeChipText: { color: colors.muted, fontSize: 13, fontWeight: "700" },
+  scopeChipTextSelected: { color: colors.primary },
   content: { ...commonStyles.content, paddingBottom: spacing.xxl },
   monthHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", paddingVertical: spacing.sm },
   monthTitle: { alignItems: "center", flex: 1 },

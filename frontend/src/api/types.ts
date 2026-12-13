@@ -162,6 +162,7 @@ export interface ReportInsight {
 export interface MonthlyReport {
   month: string;
   currency: Currency;
+  account_id?: number | null;
   income: string;
   expenses: string;
   net: string;
@@ -189,6 +190,7 @@ export interface HistoryMonth {
 
 export interface HistoryReport {
   currency: Currency;
+  account_id?: number | null;
   months: HistoryMonth[];
 }
 

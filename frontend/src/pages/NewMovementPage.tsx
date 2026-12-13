@@ -105,11 +105,13 @@ function MovementForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Movement | null>(null);
+  const [currencyNotice, setCurrencyNotice] = useState<string | null>(null);
   const account = activeAccounts.find((item) => item.id === accountId);
   const destinations = useMemo(
     () => activeAccounts.filter((item) => item.id !== accountId),
     [accountId, activeAccounts],
   );
+  const destination = destinations.find((item) => item.id === destinationId);
   const kindCategories = useMemo(
     () =>
       sortCategories(categories).filter(
@@ -124,12 +126,21 @@ function MovementForm({
   };
 
   const selectAccount = (nextAccountId: number) => {
+    const previousCurrency = account?.currency;
+    const nextAccount = activeAccounts.find(
+      (item) => item.id === nextAccountId,
+    );
     const nextDestination = activeAccounts.find(
       (item) => item.id !== nextAccountId,
     );
     setAccountId(nextAccountId);
     setDestinationId(nextDestination?.id ?? 0);
     setDestinationAmount("");
+    setCurrencyNotice(
+      amount && nextAccount && previousCurrency && nextAccount.currency !== previousCurrency
+        ? `El importe ahora se expresa en ${nextAccount.currency}, no se convirtió.`
+        : null,
+    );
   };
 
   if (!activeAccounts.length)
@@ -199,6 +210,7 @@ function MovementForm({
     setNotes("");
     setCreated(null);
     setError(null);
+    setCurrencyNotice(null);
   };
 
   if (created) {
@@ -254,6 +266,43 @@ function MovementForm({
         ]}
         onChange={selectKind}
       />
+      <Field label={kind === "transfer" ? "Cuenta de origen" : "Cuenta"}>
+        <Select
+          required
+          value={accountId || ""}
+          onChange={(event) => selectAccount(Number(event.target.value))}
+        >
+          {activeAccounts.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name} · {item.currency}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {kind === "transfer" ? (
+        <Field
+          label="Cuenta de destino"
+          hint={
+            destinations.length
+              ? undefined
+              : "No hay otra cuenta activa para transferir."
+          }
+        >
+          <Select
+            required
+            value={destinationId || ""}
+            onChange={(event) => setDestinationId(Number(event.target.value))}
+            disabled={!destinations.length}
+          >
+            <option value="">Elegí una cuenta</option>
+            {destinations.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.currency}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
       <Field label={`Monto${account ? ` · ${account.currency}` : ""}`}>
         <div className="amount-input">
           <span>{account?.currency === "USD" ? "US$" : "$"}</span>
@@ -265,51 +314,22 @@ function MovementForm({
             pattern="^\d+(?:[.,]\d{1,2})?$"
             placeholder="0,00"
             value={amount}
-            onChange={(event) => setAmount(event.target.value)}
+            onChange={(event) => {
+              setAmount(event.target.value);
+              setCurrencyNotice(null);
+            }}
           />
         </div>
       </Field>
-      <Field label="Descripción">
-        <Input
-          required
-          maxLength={160}
-          placeholder={
-            kind === "expense"
-              ? "Ej. Supermercado"
-              : kind === "income"
-                ? "Ej. Sueldo"
-                : "Ej. Ahorro del mes"
-          }
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </Field>
+      {currencyNotice ? (
+        <p className="notice input--notice-text" role="status">
+          {currencyNotice}
+        </p>
+      ) : null}
       {kind === "transfer" ? (
         <>
           <Field
-            label="Cuenta de destino"
-            hint={
-              destinations.length
-                ? `Solo cuentas en ${account?.currency}.`
-                : `No hay otra cuenta activa en ${account?.currency}.`
-            }
-          >
-            <Select
-              required
-              value={destinationId || ""}
-              onChange={(event) => setDestinationId(Number(event.target.value))}
-              disabled={!destinations.length}
-            >
-              <option value="">Elegí una cuenta</option>
-              {destinations.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.currency}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field
-            label={`Monto recibido · ${destinations.find((item) => item.id === destinationId)?.currency ?? ""}`}
+            label={`Monto recibido${destination ? ` · ${destination.currency}` : ""}`}
           >
             <Input
               required
@@ -332,7 +352,23 @@ function MovementForm({
             </Select>
           </Field>
         </>
-      ) : (
+      ) : null}
+      <Field label="Descripción">
+        <Input
+          required
+          maxLength={160}
+          placeholder={
+            kind === "expense"
+              ? "Ej. Supermercado"
+              : kind === "income"
+                ? "Ej. Sueldo"
+                : "Ej. Ahorro del mes"
+          }
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </Field>
+      {kind !== "transfer" ? (
         <Field label="Categoría">
           <Select
             value={categoryId || ""}
@@ -346,7 +382,7 @@ function MovementForm({
             ))}
           </Select>
         </Field>
-      )}
+      ) : null}
       <Field label="Fecha">
         <Input
           required
@@ -361,19 +397,6 @@ function MovementForm({
           Más opciones <ChevronDown size={17} />
         </summary>
         <div className="more-options__content">
-          <Field label={kind === "transfer" ? "Cuenta de origen" : "Cuenta"}>
-            <Select
-              required
-              value={accountId || ""}
-              onChange={(event) => selectAccount(Number(event.target.value))}
-            >
-              {activeAccounts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {item.currency}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field label="Notas" hint="Opcional. Solo para tu referencia.">
             <textarea
               className="input textarea"
@@ -385,6 +408,23 @@ function MovementForm({
           </Field>
         </div>
       </details>
+      <p className="save-confirmation" role="status">
+        {kind === "transfer" ? (
+          <>
+            Desde: <strong>{account ? `${account.name} · ${account.currency}` : "—"}</strong>
+            {" · "}
+            Hacia:{" "}
+            <strong>
+              {destination ? `${destination.name} · ${destination.currency}` : "—"}
+            </strong>
+          </>
+        ) : (
+          <>
+            Se registrará en:{" "}
+            <strong>{account ? `${account.name} · ${account.currency}` : "—"}</strong>
+          </>
+        )}
+      </p>
       {error ? <ErrorState compact message={error} /> : null}
       <div className="quick-form__actions">
         <Button variant="secondary" onClick={close}>

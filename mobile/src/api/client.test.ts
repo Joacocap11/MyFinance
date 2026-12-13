@@ -59,8 +59,19 @@ test("crea y actualiza cuentas mediante settings API", async () => {
 test("consulta el reporte mensual con período y moneda seleccionados", async () => {
   await saveSession(session);
   const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue(new Response(JSON.stringify({ month: "2026-07", currency: "UYU", categories: [] }), { status: 200 }));
-  await api.dashboard("2026-07", "UYU");
+  await api.dashboard("2026-07", { currency: "UYU" });
   expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reports/monthly?month=2026-07&currency=UYU"), expect.anything());
+  fetchMock.mockRestore();
+});
+test("consulta el reporte mensual y el histórico filtrados por cuenta", async () => {
+  await saveSession(session);
+  const fetchMock = jest.spyOn(global, "fetch").mockImplementation(() =>
+    Promise.resolve(new Response(JSON.stringify({ month: "2026-07", currency: "UYU", account_id: 3, categories: [] }), { status: 200 })),
+  );
+  await api.dashboard("2026-07", { account_id: 3 });
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reports/monthly?month=2026-07&account_id=3"), expect.anything());
+  await api.history(12, { account_id: 3 });
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reports/history?months=12&account_id=3"), expect.anything());
   fetchMock.mockRestore();
 });
 
@@ -124,7 +135,7 @@ test("envía Authorization en endpoints protegidos", async () => {
   await api.createAccount({ name: "Cuenta", currency: "UYU", opening_balance: "0" });
   await api.auth.changePassword("current-password", "new-password-long");
   await api.categories();
-  await api.dashboard("2026-08", "UYU");
+  await api.dashboard("2026-08", { currency: "UYU" });
   for (const call of fetchMock.mock.calls) expect(call[1]?.headers).toEqual(expect.objectContaining({}));
   for (const call of fetchMock.mock.calls) expect((call[1]?.headers as Headers).get("Authorization")).toBe("Bearer old-access");
   fetchMock.mockRestore();

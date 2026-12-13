@@ -7,6 +7,7 @@ import { DashboardPage } from "./DashboardPage";
 const report = {
   month: "2026-08",
   currency: "UYU",
+  account_id: null,
   income: "3500.00",
   expenses: "1234.50",
   net: "2265.50",
@@ -38,6 +39,27 @@ const report = {
   ],
 };
 
+const accounts = [
+  {
+    id: 1,
+    name: "Cuenta principal",
+    currency: "UYU",
+    opening_balance: "0.00",
+    current_balance: "0.00",
+    is_active: true,
+    is_default: true,
+  },
+  {
+    id: 2,
+    name: "Cuenta USD",
+    currency: "USD",
+    opening_balance: "0.00",
+    current_balance: "0.00",
+    is_active: true,
+    is_default: false,
+  },
+];
+
 function json(data: unknown): Response {
   return new Response(JSON.stringify(data), {
     status: 200,
@@ -53,12 +75,12 @@ function requestUrl(input: RequestInfo | URL): string {
 describe("DashboardPage", () => {
   it("mantiene el esqueleto hasta recibir totales del servidor y muestra el alcance de moneda", async () => {
     let resolveReport: ((value: Response) => void) | undefined;
+    const reportPromise = new Promise<Response>((resolve) => {
+      resolveReport = resolve;
+    });
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = requestUrl(input);
-      if (url.includes("/reports/monthly"))
-        return new Promise<Response>((resolve) => {
-          resolveReport = resolve;
-        });
+      if (url.includes("/reports/monthly")) return reportPromise;
       if (url.includes("/settings/accounts")) return Promise.resolve(json([]));
       if (url.includes("/settings/categories"))
         return Promise.resolve(json([]));
@@ -79,13 +101,10 @@ describe("DashboardPage", () => {
     expect(
       screen.getByText(/23,5% más que el período comparable/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "UYU" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByLabelText("Moneda")).toHaveValue("UYU");
   });
 
-  it("vuelve a pedir el reporte al cambiar de moneda sin mezclar resultados", async () => {
+  it("vuelve a pedir el reporte al cambiar de moneda agrupada sin mezclar resultados", async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = requestUrl(input);
       if (url.includes("/reports/monthly")) {
@@ -98,6 +117,7 @@ describe("DashboardPage", () => {
           }),
         );
       }
+      if (url.includes("/settings/accounts")) return Promise.resolve(json([]));
       return Promise.resolve(json([]));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -109,7 +129,7 @@ describe("DashboardPage", () => {
     );
     expect((await screen.findAllByText(/1\.234,50/)).length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole("button", { name: "USD" }));
+    await user.selectOptions(screen.getByLabelText("Moneda"), "USD");
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining("currency=USD"),
@@ -120,5 +140,93 @@ describe("DashboardPage", () => {
       0,
     );
     expect(screen.queryAllByText(/1\.234,50/)).toHaveLength(0);
+  });
+
+  it("por defecto muestra la cuenta predeterminada y permite cambiar a otra cuenta", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/reports/monthly")) {
+        const accountId = url.includes("account_id=2") ? 2 : 1;
+        return Promise.resolve(
+          json({
+            ...report,
+            currency: accountId === 2 ? "USD" : "UYU",
+            account_id: accountId,
+            expenses: accountId === 2 ? "77.00" : "1234.50",
+          }),
+        );
+      }
+      if (url.includes("/settings/accounts"))
+        return Promise.resolve(json(accounts));
+      return Promise.resolve(json([]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/?month=2026-08"]}>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+
+    expect(
+      (await screen.findAllByText(/1\.234,50/, {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Cuenta")).toHaveValue("1");
+
+    await user.selectOptions(screen.getByLabelText("Cuenta"), "2");
+    await waitFor(
+      () =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining("account_id=2"),
+          expect.anything(),
+        ),
+      { timeout: 3000 },
+    );
+    expect(
+      (await screen.findAllByText(/US\$\s*77,00/, {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryAllByText(/1\.234,50/)).toHaveLength(0);
+  });
+
+  it("agrupa por moneda y vuelve a la cuenta individual anterior al destildar", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/reports/monthly")) {
+        if (url.includes("account_id=1"))
+          return Promise.resolve(
+            json({ ...report, account_id: 1, expenses: "1234.50" }),
+          );
+        if (url.includes("currency=UYU"))
+          return Promise.resolve(
+            json({ ...report, account_id: null, expenses: "9999.00" }),
+          );
+        return Promise.reject(new Error(`URL inesperada: ${url}`));
+      }
+      if (url.includes("/settings/accounts"))
+        return Promise.resolve(json(accounts));
+      return Promise.resolve(json([]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/?month=2026-08"]}>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+    expect(
+      (await screen.findAllByText(/1\.234,50/, {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
+
+    await user.click(screen.getByLabelText("Agrupar cuentas por moneda"));
+    expect(
+      (await screen.findAllByText(/9\.999,00/, {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Moneda")).toHaveValue("UYU");
+
+    await user.click(screen.getByLabelText("Agrupar cuentas por moneda"));
+    expect(
+      (await screen.findAllByText(/1\.234,50/, {}, { timeout: 3000 })).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Cuenta")).toHaveValue("1");
   });
 });

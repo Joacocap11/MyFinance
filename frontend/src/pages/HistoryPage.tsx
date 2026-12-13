@@ -10,35 +10,67 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api/client";
-import type { Currency } from "../api/types";
+import type { Currency, HistoryReport } from "../api/types";
 import {
   EmptyState,
   ErrorState,
   LoadingState,
   PageHeader,
-  SegmentedControl,
+  ScopeSelector,
 } from "../components/ui";
 import { formatMoney, formatMonth } from "../lib/format";
+import {
+  applyScopePatch,
+  resolveScopeState,
+  scopeReportQuery,
+  scopeSearchPatch,
+} from "../lib/scope";
+import type { ScopeState } from "../lib/scope";
 import { useRequest } from "../lib/useRequest";
 
 export function HistoryPage() {
   const [search, setSearch] = useSearchParams();
-  const currency: Currency =
-    search.get("currency") === "USD"
-      ? "USD"
-      : search.get("currency") === "UI"
-        ? "UI"
-        : "UYU";
-  const state = useRequest(
-    (signal) => api.reports.history(12, currency, signal),
-    [currency],
+  const catalogState = useRequest(() => api.settings.accounts(), []);
+  const accounts = catalogState.data ?? [];
+  const scope = resolveScopeState(search, accounts);
+  const currency: Currency = scope.grouped
+    ? scope.currency
+    : (accounts.find((item) => item.id === scope.accountId)?.currency ?? "UYU");
+
+  const state = useRequest<HistoryReport | null>(
+    (signal) => {
+      if (!catalogState.data)
+        return new Promise<HistoryReport | null>(() => {
+          /* wait for the account list before fetching scoped history */
+        });
+      if (!scope.grouped && !scope.accountId) return Promise.resolve(null);
+      return api.reports.history(12, scopeReportQuery(scope), signal);
+    },
+    [scope.grouped, scope.accountId, scope.currency, !!catalogState.data],
   );
   const { data: rawData } = state;
-  const scopedData = rawData?.currency === currency ? rawData : null;
-  const setCurrency = (value: Currency) => {
-    const next = new URLSearchParams(search);
-    next.set("currency", value);
+  const scopedData = scope.grouped
+    ? rawData?.currency === scope.currency
+      ? rawData
+      : null
+    : rawData?.account_id === scope.accountId
+      ? rawData
+      : null;
+  const updateScope = (patch: Partial<ScopeState>) => {
+    const next = applyScopePatch(
+      search,
+      scopeSearchPatch({ ...scope, ...patch }),
+    );
     setSearch(next, { replace: true });
+  };
+  const monthLink = (month: string) => {
+    const params = new URLSearchParams({
+      month,
+      ...(scope.grouped
+        ? { currency: scope.currency }
+        : { account_id: String(scope.accountId) }),
+    });
+    return `/?${params.toString()}`;
   };
   const chartData =
     scopedData?.months.map((item) => ({
@@ -51,17 +83,20 @@ export function HistoryPage() {
       <PageHeader
         eyebrow="Una mirada más larga"
         title="Histórico"
-        description="Doce meses en una sola moneda, para ver dirección y ritmo."
+        description="Doce meses, sin mezclar monedas, para ver dirección y ritmo."
         actions={
-          <SegmentedControl
-            label="Moneda"
-            value={currency}
-            options={[
-              { value: "UYU", label: "UYU" },
-              { value: "USD", label: "USD" },
-              { value: "UI", label: "UI" },
-            ]}
-            onChange={setCurrency}
+          <ScopeSelector
+            accounts={accounts}
+            grouped={scope.grouped}
+            accountId={scope.accountId}
+            currency={scope.currency}
+            onSelectAccount={(accountId) =>
+              updateScope({ grouped: false, accountId })
+            }
+            onSelectCurrency={(nextCurrency) =>
+              updateScope({ grouped: true, currency: nextCurrency })
+            }
+            onToggleGrouped={(grouped) => updateScope({ grouped })}
           />
         }
       />
@@ -179,7 +214,7 @@ export function HistoryPage() {
                     role="row"
                     className="history-row"
                     key={item.month}
-                    to={`/?month=${item.month}&currency=${currency}`}
+                    to={monthLink(item.month)}
                   >
                     <strong role="cell">{formatMonth(item.month)}</strong>
                     <span role="cell" className="amount">

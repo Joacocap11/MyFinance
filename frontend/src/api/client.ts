@@ -260,14 +260,24 @@ export const api = {
       }),
   },
   reports: {
-    monthly: (month: string, currency: Currency, signal?: AbortSignal) =>
-      request<MonthlyReport>(`/reports/monthly${query({ month, currency })}`, {
-        signal,
-      }),
-    history: (months: number, currency: Currency, signal?: AbortSignal) =>
-      request<HistoryReport>(`/reports/history${query({ months, currency })}`, {
-        signal,
-      }),
+    monthly: (
+      month: string,
+      scope: { account_id: number } | { currency: Currency },
+      signal?: AbortSignal,
+    ) =>
+      request<MonthlyReport>(
+        `/reports/monthly${query({ month, ...scope })}`,
+        { signal },
+      ),
+    history: (
+      months: number,
+      scope: { account_id: number } | { currency: Currency },
+      signal?: AbortSignal,
+    ) =>
+      request<HistoryReport>(
+        `/reports/history${query({ months, ...scope })}`,
+        { signal },
+      ),
   },
   analytics: {
     balanceAtDate: (

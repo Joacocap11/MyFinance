@@ -282,11 +282,39 @@ def void_transaction(transaction_id: int, db: Db) -> models.Transaction:
     return domain.void_transaction(db, transaction)
 
 
+def _resolve_report_scope(
+    db: Db, account_id: int | None, currency: models.Currency | None
+) -> tuple[models.Currency, int | None]:
+    """Validate and normalize the ``account_id``/``currency`` report scope.
+
+    ``account_id`` (when present) must belong to the authenticated owner and
+    wins over ``currency``: the account's own currency becomes the report's
+    currency. A ``currency`` provided together with an ``account_id`` of a
+    different currency is treated as a client error rather than silently
+    overridden. Without ``account_id`` the previous currency-grouped
+    behaviour is unchanged, so existing clients keep working.
+    """
+    if account_id is not None:
+        account = domain.get_or_404(db, models.Account, account_id)
+        if currency is not None and currency != account.currency:
+            raise domain.DomainError(
+                "currency no coincide con la moneda de account_id", 422
+            )
+        return account.currency, account.id
+    if currency is None:
+        raise domain.DomainError("Se requiere currency o account_id", 422)
+    return currency, None
+
+
 @router.get("/reports/monthly", response_model=schemas.MonthlyReport)
 def monthly_report(
-    month: schemas.Month, currency: models.Currency, db: Db
+    month: schemas.Month,
+    db: Db,
+    currency: models.Currency | None = None,
+    account_id: int | None = None,
 ) -> schemas.MonthlyReport:
-    return reports.monthly_report(db, month, currency)
+    resolved_currency, resolved_account_id = _resolve_report_scope(db, account_id, currency)
+    return reports.monthly_report(db, month, resolved_currency, resolved_account_id)
 
 
 @router.get("/settings/categorization/preview", response_model=schemas.CategorizationPreview)
@@ -334,9 +362,13 @@ def categorization_apply(db: Db) -> schemas.CategorizationPreview:
 
 @router.get("/reports/history", response_model=schemas.HistoryReport)
 def history_report(
-    currency: models.Currency, db: Db, months: int = Query(12, ge=1, le=60)
+    db: Db,
+    currency: models.Currency | None = None,
+    account_id: int | None = None,
+    months: int = Query(12, ge=1, le=60),
 ) -> schemas.HistoryReport:
-    return reports.history_report(db, months, currency)
+    resolved_currency, resolved_account_id = _resolve_report_scope(db, account_id, currency)
+    return reports.history_report(db, months, resolved_currency, resolved_account_id)
 
 
 def _validate_range(date_from: date, date_to: date) -> None:

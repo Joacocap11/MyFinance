@@ -484,6 +484,7 @@ function MovementDetail({
     try {
       await api.movements.update(movement.id, {
         kind: editKind,
+        account_id: Number(formText(values, "account_id")),
         description: formText(values, "description"),
         amount: parseMoney(formText(values, "amount")),
         destination_amount:
@@ -557,6 +558,19 @@ function MovementDetail({
                 <option value="expense">Gasto</option>
                 <option value="income">Ingreso</option>
                 <option value="transfer">Transferencia</option>
+              </Select>
+            </Field>
+            <Field label="Cuenta">
+              <Select name="account_id" defaultValue={movement.account_id} required>
+                {accounts
+                  .filter(
+                    (item) => item.is_active || item.id === movement.account_id,
+                  )
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.currency}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label="Descripción">
