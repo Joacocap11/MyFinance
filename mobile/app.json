@@ -2,16 +2,25 @@
   "expo": {
     "name": "MyFinance",
     "slug": "myfinance",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "scheme": "myfinance",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/0fcaccde-3221-45c9-acd8-9d3ea4d0a0d3",
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD"
+    },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-asset",
       "expo-font",
+      "expo-updates",
       [
         "expo-build-properties",
         {
@@ -36,7 +45,7 @@
     },
     "android": {
       "package": "com.myfinance.mobile",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0b1b35"

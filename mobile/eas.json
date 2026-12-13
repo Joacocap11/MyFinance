@@ -4,6 +4,17 @@
   },
   "build": {
     "preview": {
+      "channel": "preview",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "http://myfinance.home.arpa:3000/api/v1"
+      }
+    },
+    "production": {
+      "channel": "production",
       "distribution": "internal",
       "android": {
         "buildType": "apk"
