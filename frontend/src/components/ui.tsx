@@ -5,6 +5,7 @@ import type {
   SelectHTMLAttributes,
 } from "react";
 import { AlertCircle, Inbox, LoaderCircle, RotateCcw } from "lucide-react";
+import type { Account, Currency } from "../api/types";
 
 export function Button({
   variant = "primary",
@@ -194,6 +195,69 @@ export function EmptyState({
         <p>{description}</p>
         {actions ? <div className="state__actions">{actions}</div> : null}
       </div>
+    </div>
+  );
+}
+
+export function ScopeSelector({
+  accounts,
+  grouped,
+  accountId,
+  currency,
+  onSelectAccount,
+  onSelectCurrency,
+  onToggleGrouped,
+}: {
+  accounts: Account[];
+  grouped: boolean;
+  accountId: number;
+  currency: Currency;
+  onSelectAccount: (accountId: number) => void;
+  onSelectCurrency: (currency: Currency) => void;
+  onToggleGrouped: (grouped: boolean) => void;
+}) {
+  const activeAccounts = accounts.filter((item) => item.is_active);
+  return (
+    <div className="scope-selector">
+      {grouped ? (
+        <Field label="Moneda" className="scope-selector__field">
+          <Select
+            aria-label="Moneda"
+            value={currency}
+            onChange={(event) =>
+              onSelectCurrency(event.target.value as Currency)
+            }
+          >
+            <option value="UYU">UYU · Pesos uruguayos</option>
+            <option value="USD">USD · Dólares estadounidenses</option>
+            <option value="UI">UI · Unidades indexadas</option>
+          </Select>
+        </Field>
+      ) : (
+        <Field label="Cuenta" className="scope-selector__field">
+          <Select
+            aria-label="Cuenta"
+            value={accountId || ""}
+            onChange={(event) => onSelectAccount(Number(event.target.value))}
+            disabled={!activeAccounts.length}
+          >
+            {activeAccounts.length ? null : <option value="">Sin cuentas</option>}
+            {activeAccounts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {item.currency}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <label className="scope-selector__checkbox">
+        <input
+          type="checkbox"
+          checked={grouped}
+          onChange={(event) => onToggleGrouped(event.target.checked)}
+        />
+        Agrupar cuentas por moneda
+      </label>
     </div>
   );
 }

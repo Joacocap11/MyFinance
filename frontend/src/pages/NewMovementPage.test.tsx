@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -121,5 +121,155 @@ describe("NewMovementPage", () => {
     expect(
       screen.getByRole("button", { name: "Guardar transferencia" }),
     ).not.toBeDisabled();
+  });
+
+  it("muestra la cuenta antes del monto, sin pasar por Más opciones", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url.includes("/settings/accounts"))
+          return Promise.resolve(
+            json([
+              {
+                id: 1,
+                name: "Cuenta principal",
+                currency: "UYU",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: true,
+              },
+              {
+                id: 2,
+                name: "Prex UY",
+                currency: "UYU",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: false,
+              },
+            ]),
+          );
+        return Promise.resolve(json([]));
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/movimientos/nuevo"]}>
+        <Routes>
+          <Route path="/movimientos/nuevo" element={<NewMovementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Nuevo movimiento");
+
+    const accountField = screen.getByLabelText("Cuenta");
+    const amountField = screen.getByLabelText(/Monto/);
+    expect(
+      accountField.compareDocumentPosition(amountField) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText("Más opciones")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Más opciones").closest("details")!).queryByLabelText(
+        "Cuenta",
+      ),
+    ).not.toBeInTheDocument();
+    const confirmation = screen.getByText(/Se registrará en:/);
+    expect(confirmation).toBeInTheDocument();
+    expect(confirmation).toHaveTextContent("Cuenta principal · UYU");
+  });
+
+  it("avisa sin convertir el importe cuando se cambia a una cuenta de otra moneda", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url.includes("/settings/accounts"))
+          return Promise.resolve(
+            json([
+              {
+                id: 1,
+                name: "Cuenta principal",
+                currency: "UYU",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: true,
+              },
+              {
+                id: 2,
+                name: "Cuenta USD",
+                currency: "USD",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: false,
+              },
+            ]),
+          );
+        return Promise.resolve(json([]));
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/movimientos/nuevo"]}>
+        <Routes>
+          <Route path="/movimientos/nuevo" element={<NewMovementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Nuevo movimiento");
+    await user.type(screen.getByLabelText(/Monto/), "100");
+
+    await user.selectOptions(screen.getByLabelText("Cuenta"), "2");
+
+    expect(
+      screen.getByText(/El importe ahora se expresa en USD/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Monto/)).toHaveValue("100");
+  });
+
+  it("preselecciona la cuenta marcada is_default sin importar el orden del listado", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = requestUrl(input);
+        if (url.includes("/settings/accounts"))
+          return Promise.resolve(
+            json([
+              {
+                id: 1,
+                name: "BHU Cuenta Ahorro",
+                currency: "UYU",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: false,
+              },
+              {
+                id: 2,
+                name: "Cuenta principal",
+                currency: "UYU",
+                opening_balance: "0.00",
+                current_balance: "0.00",
+                is_active: true,
+                is_default: true,
+              },
+            ]),
+          );
+        return Promise.resolve(json([]));
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/movimientos/nuevo"]}>
+        <Routes>
+          <Route path="/movimientos/nuevo" element={<NewMovementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Nuevo movimiento");
+
+    expect(screen.getByLabelText("Cuenta")).toHaveValue("2");
   });
 });

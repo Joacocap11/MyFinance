@@ -14,7 +14,7 @@ from app import auth, models, schemas
 from app.config import get_settings
 from app.db import get_db
 from app.seed import seed as seed_data
-from app.services import autocategorization, domain, exports, imports, reports
+from app.services import analytics, autocategorization, domain, exports, imports, reports
 
 Db = Annotated[Session, Depends(get_db)]
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.current_user)])
@@ -282,11 +282,39 @@ def void_transaction(transaction_id: int, db: Db) -> models.Transaction:
     return domain.void_transaction(db, transaction)
 
 
+def _resolve_report_scope(
+    db: Db, account_id: int | None, currency: models.Currency | None
+) -> tuple[models.Currency, int | None]:
+    """Validate and normalize the ``account_id``/``currency`` report scope.
+
+    ``account_id`` (when present) must belong to the authenticated owner and
+    wins over ``currency``: the account's own currency becomes the report's
+    currency. A ``currency`` provided together with an ``account_id`` of a
+    different currency is treated as a client error rather than silently
+    overridden. Without ``account_id`` the previous currency-grouped
+    behaviour is unchanged, so existing clients keep working.
+    """
+    if account_id is not None:
+        account = domain.get_or_404(db, models.Account, account_id)
+        if currency is not None and currency != account.currency:
+            raise domain.DomainError(
+                "currency no coincide con la moneda de account_id", 422
+            )
+        return account.currency, account.id
+    if currency is None:
+        raise domain.DomainError("Se requiere currency o account_id", 422)
+    return currency, None
+
+
 @router.get("/reports/monthly", response_model=schemas.MonthlyReport)
 def monthly_report(
-    month: schemas.Month, currency: models.Currency, db: Db
+    month: schemas.Month,
+    db: Db,
+    currency: models.Currency | None = None,
+    account_id: int | None = None,
 ) -> schemas.MonthlyReport:
-    return reports.monthly_report(db, month, currency)
+    resolved_currency, resolved_account_id = _resolve_report_scope(db, account_id, currency)
+    return reports.monthly_report(db, month, resolved_currency, resolved_account_id)
 
 
 @router.get("/settings/categorization/preview", response_model=schemas.CategorizationPreview)
@@ -334,9 +362,47 @@ def categorization_apply(db: Db) -> schemas.CategorizationPreview:
 
 @router.get("/reports/history", response_model=schemas.HistoryReport)
 def history_report(
-    currency: models.Currency, db: Db, months: int = Query(12, ge=1, le=60)
+    db: Db,
+    currency: models.Currency | None = None,
+    account_id: int | None = None,
+    months: int = Query(12, ge=1, le=60),
 ) -> schemas.HistoryReport:
-    return reports.history_report(db, months, currency)
+    resolved_currency, resolved_account_id = _resolve_report_scope(db, account_id, currency)
+    return reports.history_report(db, months, resolved_currency, resolved_account_id)
+
+
+def _validate_range(date_from: date, date_to: date) -> None:
+    if date_from > date_to:
+        raise domain.DomainError("date_from no puede ser posterior a date_to", 422)
+
+
+@router.get("/analytics/balance-at-date", response_model=schemas.BalanceAtDateOut)
+def balance_at_date(
+    db: Db,
+    account_id: int,
+    on_date: Annotated[date, Query(alias="date")],
+    moment: schemas.BalanceMoment = "closing",
+) -> schemas.BalanceAtDateOut:
+    account = domain.get_or_404(db, models.Account, account_id)
+    return analytics.balance_at_date(db, account, on_date, moment)
+
+
+@router.get("/analytics/balance-history", response_model=schemas.BalanceHistoryOut)
+def balance_history(
+    db: Db, account_id: int, date_from: date, date_to: date
+) -> schemas.BalanceHistoryOut:
+    account = domain.get_or_404(db, models.Account, account_id)
+    _validate_range(date_from, date_to)
+    return analytics.balance_history_out(db, account, date_from, date_to)
+
+
+@router.get("/analytics/balance-summary", response_model=schemas.BalanceSummaryOut)
+def balance_summary(
+    db: Db, account_id: int, date_from: date, date_to: date
+) -> schemas.BalanceSummaryOut:
+    account = domain.get_or_404(db, models.Account, account_id)
+    _validate_range(date_from, date_to)
+    return analytics.balance_summary(db, account, date_from, date_to)
 
 
 @router.get("/settings/accounts", response_model=list[schemas.AccountOut])
@@ -344,7 +410,7 @@ def list_accounts(db: Db) -> list[schemas.AccountOut]:
     accounts = db.scalars(
         select(models.Account)
         .where(domain.owner_clause(db, models.Account))
-        .order_by(models.Account.name)
+        .order_by(models.Account.is_default.desc(), models.Account.name)
     ).all()
     return [domain.account_out(db, account) for account in accounts]
 
@@ -377,7 +443,14 @@ def create_account(data: schemas.AccountCreate, db: Db) -> schemas.AccountOut:
 @router.patch("/settings/accounts/{account_id}", response_model=schemas.AccountOut)
 def patch_account(account_id: int, data: schemas.AccountPatch, db: Db) -> schemas.AccountOut:
     account = domain.get_or_404(db, models.Account, account_id)
-    apply_patch(account, data)
+    values = data.model_dump(exclude_unset=True)
+    make_default = values.pop("is_default", None)
+    for key, value in values.items():
+        setattr(account, key, value)
+    if make_default:
+        domain.set_default_account(db, account)
+    elif make_default is False:
+        account.is_default = False
     db.commit()
     db.refresh(account)
     return domain.account_out(db, account)

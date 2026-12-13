@@ -34,20 +34,31 @@ def percentage(numerator: Decimal, denominator: Decimal) -> Decimal | None:
 
 
 def transactions_for_month(
-    db: Session, month: str, currency: models.Currency
+    db: Session, month: str, currency: models.Currency, account_id: int | None = None
 ) -> list[models.Transaction]:
+    """Collect a period's transactions for a report.
+
+    ``account_id`` scopes the result to a single account (an individual
+    account's own movements only, source side). Without it, the result is
+    grouped across every account the owner holds in ``currency`` -- MyFinance's
+    long-standing "no mixed currencies" aggregate view.
+    """
     start, end = month_bounds(month)
+    conditions = [
+        models.Transaction.owner_id == db.info.get("owner_id"),
+        models.Transaction.date.between(start, end),
+        models.Transaction.voided_at.is_(None),
+    ]
+    if account_id is not None:
+        conditions.append(models.Transaction.account_id == account_id)
+    else:
+        conditions.append(models.Account.currency == currency)
+        conditions.append(models.Account.owner_id == db.info.get("owner_id"))
     return list(
         db.scalars(
             select(models.Transaction)
             .join(models.Account, models.Transaction.account_id == models.Account.id)
-            .where(
-                models.Transaction.owner_id == db.info.get("owner_id"),
-                models.Transaction.date.between(start, end),
-                models.Transaction.voided_at.is_(None),
-                models.Account.currency == currency,
-                models.Account.owner_id == db.info.get("owner_id"),
-            )
+            .where(*conditions)
             .order_by(models.Transaction.date.desc(), models.Transaction.id.desc())
         )
     )
@@ -77,8 +88,10 @@ def top_category(db: Session, category_id: int | None) -> models.Category | None
     return category
 
 
-def monthly_report(db: Session, month: str, currency: models.Currency) -> schemas.MonthlyReport:
-    rows = transactions_for_month(db, month, currency)
+def monthly_report(
+    db: Session, month: str, currency: models.Currency, account_id: int | None = None
+) -> schemas.MonthlyReport:
+    rows = transactions_for_month(db, month, currency, account_id)
     income = money(
         sum((row.amount for row in rows if row.kind == models.TransactionKind.INCOME), ZERO)
     )
@@ -107,7 +120,7 @@ def monthly_report(db: Session, month: str, currency: models.Currency) -> schema
         sum(
             (
                 row.amount
-                for row in transactions_for_month(db, previous, currency)
+                for row in transactions_for_month(db, previous, currency, account_id)
                 if row.kind == models.TransactionKind.EXPENSE
             ),
             ZERO,
@@ -185,6 +198,7 @@ def monthly_report(db: Session, month: str, currency: models.Currency) -> schema
     return schemas.MonthlyReport(
         month=month,
         currency=currency,
+        account_id=account_id,
         income=income,
         expenses=expenses,
         net=money(income - expenses),
@@ -214,12 +228,14 @@ def monthly_report(db: Session, month: str, currency: models.Currency) -> schema
     )
 
 
-def history_report(db: Session, months: int, currency: models.Currency) -> schemas.HistoryReport:
+def history_report(
+    db: Session, months: int, currency: models.Currency, account_id: int | None = None
+) -> schemas.HistoryReport:
     current = date.today().replace(day=1)
     result: list[schemas.HistoryMonth] = []
     for offset in range(-(months - 1), 1):
         month = shift_month(current, offset).strftime("%Y-%m")
-        rows = transactions_for_month(db, month, currency)
+        rows = transactions_for_month(db, month, currency, account_id)
         income = money(
             sum((r.amount for r in rows if r.kind == models.TransactionKind.INCOME), ZERO)
         )
@@ -231,4 +247,4 @@ def history_report(db: Session, months: int, currency: models.Currency) -> schem
                 month=month, income=income, expenses=expenses, net=money(income - expenses)
             )
         )
-    return schemas.HistoryReport(currency=currency, months=result)
+    return schemas.HistoryReport(currency=currency, account_id=account_id, months=result)

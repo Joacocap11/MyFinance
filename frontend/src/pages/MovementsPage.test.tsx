@@ -91,6 +91,46 @@ describe("MovementsPage", () => {
     );
     expect(patch?.[1]?.body).toContain('"amount":"937.35"');
   });
+  it("muestra la cuenta del movimiento y permite cambiarla al editar", async () => {
+    const secondAccount = {
+      id: 2,
+      name: "Prex UY",
+      currency: "UYU",
+      opening_balance: "0.00",
+      current_balance: "0.00",
+      is_active: true,
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.includes("/transactions/99") && init?.method === "PATCH")
+        return Promise.resolve(json(movement));
+      if (url.endsWith("/transactions/99"))
+        return Promise.resolve(json(movement));
+      if (url.includes("/transactions?"))
+        return Promise.resolve(
+          json({ items: [], total: 0, page: 1, page_size: 20 }),
+        );
+      if (url.endsWith("/settings/accounts"))
+        return Promise.resolve(json([account, secondAccount]));
+      if (url.endsWith("/settings/categories"))
+        return Promise.resolve(json([]));
+      return Promise.reject(new Error(`URL inesperada: ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderSelected();
+    await screen.findByRole("heading", { name: "Movimiento antiguo" });
+    await user.click(screen.getByRole("button", { name: "Editar" }));
+    expect(screen.getByLabelText("Cuenta")).toHaveValue("1");
+
+    await user.selectOptions(screen.getByLabelText("Cuenta"), "2");
+    await user.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    const patch = fetchMock.mock.calls.find(
+      (call) => call[1]?.method === "PATCH",
+    );
+    expect(patch?.[1]?.body).toContain('"account_id":2');
+  });
+
   it("normaliza coma decimal al editar el monto", async () => {
     const fetchMock = stubMovementApi();
     const user = userEvent.setup();

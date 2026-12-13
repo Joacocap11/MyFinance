@@ -1,6 +1,10 @@
 import * as SecureStore from "expo-secure-store";
 import { API_BASE_URL } from "../config/api";
-import type { Account, AccountInput, Category, HistoryReport, MonthlyBudget, MonthlyReport, RecurringExpense, Reconciliation, Session, Transaction, TransactionInput, TransactionPage, MovementFilters } from "./types";
+import type { Account, AccountInput, Category, Currency, HistoryReport, MonthlyBudget, MonthlyReport, RecurringExpense, Reconciliation, Session, Transaction, TransactionInput, TransactionPage, MovementFilters } from "./types";
+
+function scopeQuery(scope: { account_id: number } | { currency: Currency }): string {
+  return "account_id" in scope ? `account_id=${scope.account_id}` : `currency=${scope.currency}`;
+}
 
 const SESSION_KEY = "myfinance.session";
 const LAST_LOGIN_EMAIL_KEY = "last_login_email";
@@ -89,8 +93,8 @@ export const api = {
     me: () => request<{ id: number; email: string }>("/auth/me"),
     changePassword: (currentPassword: string, newPassword: string) => request<{ detail: string }>("/auth/change-password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }),
   },
-  dashboard: (month: string, currency: "UYU" | "USD" | "UI") => request<MonthlyReport>(`/reports/monthly?month=${month}&currency=${currency}`),
-  history: (months: number, currency: "UYU" | "USD" | "UI") => request<HistoryReport>(`/reports/history?months=${months}&currency=${currency}`),
+  dashboard: (month: string, scope: { account_id: number } | { currency: Currency }) => request<MonthlyReport>(`/reports/monthly?month=${month}&${scopeQuery(scope)}`),
+  history: (months: number, scope: { account_id: number } | { currency: Currency }) => request<HistoryReport>(`/reports/history?months=${months}&${scopeQuery(scope)}`),
   accounts: () => request<Account[]>("/settings/accounts"),
   reconcileAccount: (id: number, input: { actual_balance: string; date: string; note: string }) => request<Reconciliation>(`/settings/accounts/${id}/reconcile`, { method: "POST", body: JSON.stringify(input) }),
   createAccount: (input: AccountInput) => request<Account>("/settings/accounts", { method: "POST", body: JSON.stringify(input) }),

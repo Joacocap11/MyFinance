@@ -94,6 +94,7 @@ class AccountPatch(BaseModel):
 
     name: str | None = Field(None, min_length=1, max_length=100)
     is_active: bool | None = None
+    is_default: bool | None = None
 
 
 class BalanceAdjustmentCreate(BaseModel):
@@ -119,6 +120,7 @@ class AccountOut(ORMModel):
     opening_balance: Decimal
     current_balance: Decimal
     is_active: bool
+    is_default: bool
     adjustments: list[BalanceAdjustmentOut] = Field(default_factory=list)
 
 
@@ -323,6 +325,7 @@ class IncomeSource(BaseModel):
 class MonthlyReport(BaseModel):
     month: str
     currency: Currency
+    account_id: int | None = None
     income: Decimal
     expenses: Decimal
     net: Decimal
@@ -346,7 +349,59 @@ class HistoryMonth(BaseModel):
 
 class HistoryReport(BaseModel):
     currency: Currency
+    account_id: int | None = None
     months: list[HistoryMonth]
+
+
+BalanceMoment = Literal["opening", "closing"]
+
+
+class BalanceAtDateOut(BaseModel):
+    account_id: int
+    date: Date
+    moment: BalanceMoment
+    balance: Decimal
+    opening_balance: Decimal
+    closing_balance: Decimal
+    income: Decimal
+    expenses: Decimal
+    transfers_in: Decimal
+    transfers_out: Decimal
+    adjustments: Decimal
+    net_change: Decimal
+    transaction_count: int
+
+
+class BalanceHistoryDay(BaseModel):
+    date: Date
+    opening_balance: Decimal
+    closing_balance: Decimal
+
+
+class BalanceHistoryOut(BaseModel):
+    account_id: int
+    date_from: Date
+    date_to: Date
+    days: list[BalanceHistoryDay]
+
+
+class BalanceSummaryOut(BaseModel):
+    account_id: int
+    date_from: Date
+    date_to: Date
+    opening_balance: Decimal
+    closing_balance: Decimal
+    min_balance: Decimal
+    min_balance_date: Date
+    max_balance: Decimal
+    max_balance_date: Date
+    net_change: Decimal
+    income: Decimal
+    expenses: Decimal
+    transfers_in: Decimal
+    transfers_out: Decimal
+    adjustments: Decimal
+    transaction_count: int
 
 
 class ImportUploadOut(ORMModel):

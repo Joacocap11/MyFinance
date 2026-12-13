@@ -8,9 +8,16 @@ import {
   ErrorState,
   LoadingState,
   PageHeader,
-  SegmentedControl,
+  ScopeSelector,
 } from "../components/ui";
 import { currentMonth, formatMoney, formatMonth } from "../lib/format";
+import {
+  applyScopePatch,
+  resolveScopeState,
+  scopeReportQuery,
+  scopeSearchPatch,
+} from "../lib/scope";
+import type { ScopeState } from "../lib/scope";
 import { useRequest } from "../lib/useRequest";
 
 interface DashboardData {
@@ -23,37 +30,58 @@ export function DashboardPage() {
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const month = search.get("month") ?? currentMonth();
-  const currency: Currency =
-    search.get("currency") === "USD"
-      ? "USD"
-      : search.get("currency") === "UI"
-        ? "UI"
-        : "UYU";
-  const state = useRequest<DashboardData>(
-    async (signal) => {
-      const [report, accounts, categories] = await Promise.all([
-        api.reports.monthly(month, currency, signal),
+  const catalogState = useRequest(
+    async () => {
+      const [accounts, categories] = await Promise.all([
         api.settings.accounts(),
         api.settings.categories(),
       ]);
-      return { report, accounts, categories };
+      return { accounts, categories };
     },
-    [month, currency],
+    [],
+  );
+  const accounts = catalogState.data?.accounts ?? [];
+  const categories = catalogState.data?.categories ?? [];
+  const scope = resolveScopeState(search, accounts);
+  const currency: Currency = scope.grouped
+    ? scope.currency
+    : (accounts.find((item) => item.id === scope.accountId)?.currency ?? "UYU");
+
+  const reportState = useRequest<MonthlyReport | null>(
+    (signal) => {
+      if (!catalogState.data)
+        return new Promise<MonthlyReport | null>(() => {
+          /* wait for catalogs to resolve before fetching a scoped report */
+        });
+      if (!scope.grouped && !scope.accountId) return Promise.resolve(null);
+      return api.reports.monthly(month, scopeReportQuery(scope), signal);
+    },
+    [month, scope.grouped, scope.accountId, scope.currency, !!catalogState.data],
   );
   const scopedData =
-    state.data?.report.currency === currency &&
-    state.data.report.month === month
-      ? state.data
+    reportState.data &&
+    reportState.data.month === month &&
+    (scope.grouped
+      ? reportState.data.currency === scope.currency
+      : reportState.data.account_id === scope.accountId)
+      ? { report: reportState.data, accounts, categories }
       : null;
 
-  const updateScope = (key: "month" | "currency", value: string) => {
-    const next = new URLSearchParams(search);
-    next.set(key, value);
+  const updateScope = (patch: Partial<ScopeState>) => {
+    const next = applyScopePatch(
+      search,
+      scopeSearchPatch({ ...scope, ...patch }),
+    );
     setSearch(next, { replace: true });
   };
 
   const explorerLink = (categoryId?: number | null) => {
-    const params = new URLSearchParams({ month, currency });
+    const params = new URLSearchParams({
+      month,
+      ...(scope.grouped
+        ? { currency: scope.currency }
+        : { account_id: String(scope.accountId) }),
+    });
     if (categoryId !== undefined && categoryId !== null)
       params.set("category_id", String(categoryId));
     return `/movimientos?${params.toString()}`;
@@ -73,48 +101,87 @@ export function DashboardPage() {
               <input
                 type="month"
                 value={month}
-                onChange={(event) => updateScope("month", event.target.value)}
+                onChange={(event) => {
+                  const next = new URLSearchParams(search);
+                  next.set("month", event.target.value);
+                  setSearch(next, { replace: true });
+                }}
               />
             </label>
-            <SegmentedControl
-              label="Moneda"
-              value={currency}
-              options={[
-                { value: "UYU", label: "UYU" },
-                { value: "USD", label: "USD" },
-                { value: "UI", label: "UI" },
-              ]}
-              onChange={(value) => updateScope("currency", value)}
+            <ScopeSelector
+              accounts={accounts}
+              grouped={scope.grouped}
+              accountId={scope.accountId}
+              currency={scope.currency}
+              onSelectAccount={(accountId) =>
+                updateScope({ grouped: false, accountId })
+              }
+              onSelectCurrency={(nextCurrency) =>
+                updateScope({ grouped: true, currency: nextCurrency })
+              }
+              onToggleGrouped={(grouped) => updateScope({ grouped })}
             />
           </div>
         }
       />
 
-      {state.loading || (!scopedData && !state.error) ? (
+      {!catalogState.data && catalogState.loading ? <DashboardSkeleton /> : null}
+      {catalogState.error && !catalogState.data ? (
+        <ErrorState message={catalogState.error} onRetry={catalogState.retry} />
+      ) : null}
+      {catalogState.data && !accounts.length && !scope.grouped ? (
+        <EmptyState
+          title="Todavía no tenés cuentas"
+          description="Creá una cuenta en Ajustes para empezar a ver tu Resumen."
+          actions={
+            <Link
+              className="button button--primary"
+              to="/ajustes?section=accounts"
+            >
+              Ir a Ajustes
+            </Link>
+          }
+        />
+      ) : null}
+      {(accounts.length > 0 || scope.grouped) &&
+      (reportState.loading || (!scopedData && !reportState.error)) ? (
         <DashboardSkeleton />
       ) : null}
-      {state.error && !scopedData ? (
-        <ErrorState message={state.error} onRetry={state.retry} />
+      {reportState.error && !scopedData ? (
+        <ErrorState message={reportState.error} onRetry={reportState.retry} />
       ) : null}
       {scopedData ? (
         <>
-          {state.refreshing ? (
+          {reportState.refreshing ? (
             <p className="refresh-notice" role="status">
               Actualizando {formatMonth(month)}…
             </p>
           ) : null}
-          {state.error ? (
-            <ErrorState compact message={state.error} onRetry={state.retry} />
+          {reportState.error ? (
+            <ErrorState
+              compact
+              message={reportState.error}
+              onRetry={reportState.retry}
+            />
           ) : null}
           <DashboardContent
             data={scopedData}
             month={month}
             currency={currency}
+            scopeGrouped={scope.grouped}
+            accountName={
+              accounts.find((item) => item.id === scope.accountId)?.name
+            }
             explorerLink={explorerLink}
             onOpenMovement={(id) => {
-              void navigate(
-                `/movimientos?month=${month}&currency=${currency}&selected=${id}`,
-              );
+              const params = new URLSearchParams({
+                month,
+                ...(scope.grouped
+                  ? { currency: scope.currency }
+                  : { account_id: String(scope.accountId) }),
+                selected: String(id),
+              });
+              void navigate(`/movimientos?${params.toString()}`);
             }}
           />
         </>
@@ -145,12 +212,16 @@ function DashboardContent({
   data,
   month,
   currency,
+  scopeGrouped,
+  accountName,
   explorerLink,
   onOpenMovement,
 }: {
   data: DashboardData;
   month: string;
   currency: Currency;
+  scopeGrouped: boolean;
+  accountName?: string;
   explorerLink: (categoryId?: number | null) => string;
   onOpenMovement: (id: number) => void;
 }) {
@@ -304,7 +375,14 @@ function DashboardContent({
                 ? `${formatMoney(report.expenses, currency)} de ${formatMoney(report.budget, currency)}`
                 : "Sin presupuesto definido"}
             </h2>
-            {report.budget && spent !== null ? (
+            {!scopeGrouped && report.budget ? (
+              <p className="budget-scope-note">
+                Este presupuesto es por moneda: incluye todas tus cuentas en{" "}
+                {currency}, no solo {accountName ?? "esta cuenta"}. El gasto
+                mostrado es únicamente de {accountName ?? "esta cuenta"}.
+              </p>
+            ) : null}
+            {scopeGrouped && report.budget && spent !== null ? (
               <>
                 <div
                   className="budget-track"
@@ -321,11 +399,12 @@ function DashboardContent({
                     : `Usaste ${spent.toLocaleString("es-UY", { maximumFractionDigits: 1 })}% del presupuesto.`}
                 </p>
               </>
-            ) : (
+            ) : null}
+            {!report.budget ? (
               <p>
                 Definí un monto repetido cada mes para seguir tu ritmo de gasto.
               </p>
-            )}
+            ) : null}
             <Link to="/ajustes?section=budget">
               {report.budget ? "Editar presupuesto" : "Definir presupuesto"}{" "}
               <ArrowRight size={15} />
