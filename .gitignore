@@ -40,3 +40,7 @@ Thumbs.db
 *.log
 *.tmp
 backups/
+
+# Mobile build artifacts (never commit APKs)
+mobile/.build-tmp/
+*.apk
